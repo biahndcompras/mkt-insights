@@ -6,7 +6,7 @@ Entorno compartido para desarrollar y revisar. **Sin ventas reales**: la base ti
 
 | Pieza | Dónde | Notas |
 |---|---|---|
-| Base de datos, Auth y archivos | Supabase, región us-west-2 (Oregón), plan gratis | Migraciones 0001–0028 aplicadas y registradas en `supabase_migrations.schema_migrations` |
+| Base de datos, Auth y archivos | Supabase, región us-west-2 (Oregón), plan Pro | Migraciones 0001–0028 aplicadas y registradas en `supabase_migrations.schema_migrations` |
 | Web | Vercel, importada desde GitHub `biahndcompras/mkt-insights` | Corre en `pdx1` (Oregón, junto a la base). Cada push a `main` se publica; cada rama tiene su vista previa |
 | Claves | `.env.nube` en el equipo de quien administra (ignorado por git) | Nunca en el repositorio ni en el chat |
 
@@ -118,7 +118,7 @@ npm run invitar -- persona@correo.com "Nombre" plus --admin --nube --sin-correo
 2. Aplicarla en la nube con la Supabase CLI (`npx supabase login`, `npx supabase link --project-ref <ref>`, `npx supabase db push`): la CLI ve las ya aplicadas y sube solo las nuevas.
 3. Hacer push: Vercel publica la web.
 
-## Límites del plan gratis
+## Límites de los planes
 
-- Supabase pausa el proyecto tras 7 días sin uso (se reactiva desde el panel) y la base admite 500 MB: el histórico real ocupa ~451 MB, así que con datos reales hace falta el plan Pro.
+- Supabase está en plan Pro: el proyecto no se pausa por falta de uso y la base incluye 8 GB (el histórico real ocupa ~451 MB). El plan gratis no alcanzaba: pausa el proyecto tras 7 días sin uso y admite 500 MB.
 - Vercel ejecuta cada función hasta 300 s: alcanza para procesar un mes (~60 mil filas); el histórico completo se carga por script, con las variables de la nube en el entorno: `npx tsx scripts/ingest.ts <ruta.xlsx> --nube` (sin `--nube` se detiene).
