@@ -68,7 +68,7 @@ export function FormCargar() {
       setPaso({ tipo: "trabajando", texto: "Iniciando el proceso…" });
       const r = await procesarEnServidor(subida.id);
       setPaso(r.estado === "procesando"
-        ? { tipo: "listo", texto: "Subido. Se está procesando en segundo plano: el avance se ve abajo y puedes cerrar esta página." }
+        ? { tipo: "listo", texto: "Subido. Se está validando en segundo plano (paso 2): puedes cerrar esta página." }
         : { tipo: "error", texto: r.error ?? "No se pudo procesar." });
       form.current?.reset();
     } catch {
@@ -129,7 +129,7 @@ export function Descartar({ id }: { id: string }) {
 }
 
 /**
- * Paso 1 de 2 (V1-07): aprobar la carga tal como está. Quien aprueba declara si el último mes está completo y, si hay
+ * Paso 3 de 4 (V1-07): aprobar la carga tal como está. Quien aprueba declara si el último mes está completo y, si hay
  * alertas «Revisar», escribe por qué se aceptan. Si la carga cambia después (homologación, otra versión publicada), la
  * aprobación deja de valer y este formulario vuelve a aparecer.
  */
@@ -141,7 +141,7 @@ export function FormAprobar({ id, mesCompletoSugerido, ultimoMes, revisar, bloqu
     <form action={accion} className="space-y-3 border-t border-neutral-200 pt-4">
       <input type="hidden" name="id" value={id} />
       <div className="space-y-1">
-        <h3 className="text-sm font-semibold">1. Aprobar la carga</h3>
+        <h3 className="text-sm font-semibold">Aprobar la carga</h3>
         <p className="max-w-prose text-sm text-neutral-700">
           Aprobar deja constancia de que las cifras de este archivo están revisadas. Todavía no cambia nada para el equipo: eso pasa al publicar.
         </p>
@@ -187,7 +187,7 @@ export function AnularAprobacion({ id }: { id: string }) {
 }
 
 /**
- * Paso 2 de 2: publicar la carga aprobada. Dice qué va a cambiar (versión, meses que reemplaza y agrega); la base vuelve
+ * Paso 4 de 4: publicar la carga aprobada. Dice qué va a cambiar (versión, meses que reemplaza y agrega); la base vuelve
  * a comprobar que la aprobación sigue al día.
  */
 export function FormPublicar({ id, version, reemplaza, agrega, bloqueo }: {
@@ -199,7 +199,7 @@ export function FormPublicar({ id, version, reemplaza, agrega, bloqueo }: {
     <form action={accion} className="space-y-3 border-t border-neutral-200 pt-4">
       <input type="hidden" name="id" value={id} />
       <div className="space-y-1">
-        <h3 className="text-sm font-semibold">2. Publicar como v{version}</h3>
+        <h3 className="text-sm font-semibold">Publicar como v{version}</h3>
         <p className="max-w-prose text-sm text-neutral-700">
           Al publicar, v{version} {cambios || "queda como versión vigente"}. El dashboard, el resumen y el asistente cambian al instante para todo el
           equipo; la versión anterior queda en el historial y se puede volver a ella retirando esta.

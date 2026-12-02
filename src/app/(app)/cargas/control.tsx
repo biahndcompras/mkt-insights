@@ -9,12 +9,12 @@ const kgs = (n: number, d: number) => n.toLocaleString("es-HN", { minimumFractio
  * Control de BI de una carga (V1-06): qué se comparó, si coincide y dónde difiere. Debajo, el formulario para subirlo o
  * reemplazarlo. La conciliación la pone la base al publicar (o al subirlo, si ya está publicada) solo si coincide todo.
  */
-export function SeccionControl({ cargaId, control, titulo }: { cargaId: string; control?: ControlBi; titulo: string }) {
+export function SeccionControl({ cargaId, control, titulo, borde = true }: { cargaId: string; control?: ControlBi; titulo: string; borde?: boolean }) {
   const r = control?.resultado;
   const conVenta = control?.medidas.includes("venta_neta"), conKg = control?.medidas.includes("kg");
   const faltan = r ? mesesSinCubrir(r) : [];
   return (
-    <section className="space-y-3 border-t border-neutral-200 pt-4" aria-labelledby={`control-${cargaId}`}>
+    <section className={`space-y-3 ${borde ? "border-t border-neutral-200 pt-4" : "pt-2"}`} aria-labelledby={`control-${cargaId}`}>
       <div className="space-y-1">
         <h3 id={`control-${cargaId}`} className="text-sm font-semibold">{titulo}</h3>
         <p className="max-w-prose text-sm text-neutral-700">

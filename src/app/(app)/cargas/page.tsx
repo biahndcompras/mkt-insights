@@ -7,9 +7,11 @@ import { esParcial } from "@/lib/cargas/alertas";
 import type { ControlBi } from "@/lib/cargas/control-bi";
 import { cargaDeVersion, controlesDe } from "@/lib/cargas/control-servidor";
 import { alertasDe, aprobacionesDe, cuarentenaDe, listarCargas, mesesDeCargas, versiones, type FilaCuarentena } from "@/lib/cargas/servidor";
+import { pasoDeCarga } from "@/lib/cargas/pasos";
 import { LATIDO_VENCIDO_MS, type Alerta, type Aprobacion, type FilaCarga, type Mes, type RolPaso, type Version } from "@/lib/cargas/tipos";
 import { conteo, fechaCorta, fechaHoraLocal, fechaLocal, periodoCorto, periodoLargo } from "@/lib/format";
 import { SeccionControl } from "./control";
+import { Pasos } from "./pasos";
 import { AnularAprobacion, Descartar, FormAprobar, FormCargar, FormPublicar, FormRetirar, Refrescar, Reintentar } from "./formularios";
 
 /** Publicar recalcula los metadatos de la versión sobre todo el cubo (~15 s con 1 M de filas). */
@@ -78,37 +80,44 @@ export default async function Cargas(props: PageProps<"/cargas">) {
       </div>
 
       {publicada && (
-        <section role="status" className="space-y-1 border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-950">
+        <section role="status" className="space-y-3 border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-950">
+          <Pasos paso={pasoDeCarga({ estado: "publicada" })} />
           <p className="font-semibold">Publicaste la versión v{publicada.version}. El dashboard y el asistente ya la muestran.</p>
           {correo && <p>{correo}</p>}
           <p>
             <Link href={`/resumen?version=${publicada.version}`} className="font-medium underline">Ver el resumen ejecutivo del mes</Link>
             {publicada.conciliada_bi ? " · Quedó conciliada con BI." : " · Sin conciliar con BI: sube el control de BI abajo cuando llegue."}
           </p>
+          <p><Link href="/cargas" className="underline">Subir otro archivo</Link></p>
         </section>
       )}
 
-      {gestor && (
-        <section className="space-y-3 border border-neutral-200 bg-white p-4">
-          <h2 className="text-sm font-semibold">Carga del mes</h2>
-          <ol className="max-w-prose list-decimal space-y-0.5 pl-5 text-sm text-neutral-700">
-            <li>Exporta del cubo el mes cerrado y súbelo aquí. Las columnas se reconocen por nombre (ver <Link href="/cargas/columnas" className="underline">Columnas del Excel</Link>).</li>
-            <li>Revisa las alertas (cambios contra lo publicado, saltos raros, canales nuevos) y aprueba la carga.</li>
-            <li>Publica. Si algo salió mal, retira la versión y vuelve a regir la anterior.</li>
-          </ol>
-          <FormCargar />
-          <p className="text-xs text-neutral-500">
-            ¿Un canal nuevo o escrito distinto? <Link href="/cargas/homologacion" className="underline">Homologación de canales</Link>
-            {" · "}¿Una columna con otro nombre? <Link href="/cargas/columnas" className="underline">Columnas del Excel</Link>
+      {gestor && !publicada && cargas.length === 0 && (
+        <section className="space-y-4 border border-neutral-200 bg-white p-4" aria-labelledby="carga-del-mes">
+          <h2 id="carga-del-mes" className="text-sm font-semibold">Carga del mes</h2>
+          <Pasos paso={pasoDeCarga(null)} />
+          <p className="max-w-prose text-sm text-neutral-700">
+            Exporta del cubo el mes cerrado y súbelo aquí. Las columnas se reconocen por nombre; al terminar la subida, la plataforma lo valida sola
+            y te lleva al siguiente paso. Nada cambia para el equipo hasta el paso 4.
           </p>
+          <FormCargar />
+          <AyudaSubida />
         </section>
       )}
 
       {gestor && cargas.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-sm font-semibold">Cargas sin publicar</h2>
+        <section className="space-y-3" aria-labelledby="carga-del-mes">
+          <h2 id="carga-del-mes" className="text-sm font-semibold">{cargas.length === 1 ? "Carga del mes" : `Cargas en curso (${cargas.length})`}</h2>
           {cargas.map((c) => <TarjetaCarga key={c.id} c={c} alertas={alertas.get(c.id) ?? []} meses={mesesCarga.get(c.id) ?? []} aprobacion={aprobaciones.get(c.id)} control={controles.get(c.id)} cuarentena={cuarentena.get(c.id) ?? []}
             siguiente={Math.max(0, ...historial.map((v) => v.version)) + 1} mesesVigente={vigente?.meses ?? []} />)}
+          <details className="border border-neutral-200 bg-white p-4 text-sm">
+            <summary className="inline-flex min-h-8 cursor-pointer items-center underline underline-offset-2">Subir otro archivo</summary>
+            <div className="space-y-3 pt-3">
+              <p className="max-w-prose text-neutral-700">Cada archivo sigue sus propios pasos. Si este reemplaza al de arriba, descarta el anterior.</p>
+              <FormCargar />
+              <AyudaSubida />
+            </div>
+          </details>
         </section>
       )}
 
@@ -149,6 +158,15 @@ export default async function Cargas(props: PageProps<"/cargas">) {
         </section>
       )}
     </div>
+  );
+}
+
+function AyudaSubida() {
+  return (
+    <p className="text-xs text-neutral-500">
+      ¿Un canal nuevo o escrito distinto? <Link href="/cargas/homologacion" className="underline">Homologación de canales</Link>
+      {" · "}¿Una columna con otro nombre? <Link href="/cargas/columnas" className="underline">Columnas del Excel</Link>
+    </p>
   );
 }
 
@@ -297,8 +315,11 @@ function TarjetaCarga({ c, alertas, meses: m, siguiente, mesesVigente, aprobacio
   const estado = ESTADO_CARGA[c.estado] ?? { txt: c.estado, variante: "outline" as const };
   const ultimo = orden.at(-1);
   const bloqueo = alertas.some((a) => a.nivel === "bloqueo") ? "hay una alerta «Bloquea» arriba; corrige el archivo y súbelo de nuevo." : null;
+  const paso = pasoDeCarga({ estado: c.estado, detenida: detenida(c), aprobada: !!aprobacion?.al_dia });
+  const cuenta = (n: Alerta["nivel"]) => alertas.filter((a) => a.nivel === n).length;
   return (
-    <div className="space-y-3 border border-neutral-200 bg-white p-4">
+    <div className="space-y-4 border border-neutral-200 bg-white p-4">
+      <Pasos paso={paso} etiqueta={`Pasos de la carga «${c.nombre_archivo}»`} />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="font-medium">{c.nombre_archivo}</div>
@@ -314,10 +335,33 @@ function TarjetaCarga({ c, alertas, meses: m, siguiente, mesesVigente, aprobacio
           {(c.estado !== "procesando" || detenida(c)) && <Descartar id={c.id} />}
         </div>
       </div>
-      {c.estado === "procesando" && <Proceso c={c} />}
+      {c.estado === "procesando" && (
+        <>
+          <Proceso c={c} />
+          {!detenida(c) && (
+            <p className="max-w-prose text-xs text-neutral-500">
+              Se leen las hojas, se reconocen las columnas, se revisan las filas y se comparan los meses con lo ya publicado. Tarda uno o dos minutos;
+              al terminar, esta tarjeta pasa sola al paso 3.
+            </p>
+          )}
+        </>
+      )}
+      {c.estado === "recibida" && !c.error && (
+        <p className="max-w-prose text-sm text-neutral-700">El archivo no terminó de subir o no se empezó a leer. Pulsa Reintentar; si no avanza, descarta la carga y súbelo de nuevo.</p>
+      )}
       {c.error && <ErrorCarga id={c.id} error={c.error} />}
+      {c.estado === "con_errores" && (
+        <p className="max-w-prose text-xs text-neutral-500">Cuando lo arregles pulsa Reintentar, o descarta esta carga y sube el archivo corregido.</p>
+      )}
       {c.estado === "validada" && (
         <>
+          {paso.actual === 3 && (
+            <p className="max-w-prose text-sm text-neutral-700">
+              {alertas.length === 0 ? "El archivo pasó la validación sin alertas."
+                : `El archivo pasó la validación con ${alertas.length === 1 ? "una alerta" : `${alertas.length} alertas`}${cuenta("bloqueo") ? ` (${cuenta("bloqueo")} que bloquea${cuenta("bloqueo") === 1 ? "" : "n"})` : ""}.`}
+              {" "}«Bloquea» impide seguir hasta corregir el archivo; «Revisar» pide que expliques por qué se acepta; «Info» es solo para que lo sepas.
+            </p>
+          )}
           <ul className="space-y-1">
             {alertas.map((a, i) => (
               <li key={i} className={`border px-2 py-1 text-sm ${TONO[a.nivel]}`}>
@@ -343,12 +387,17 @@ function TarjetaCarga({ c, alertas, meses: m, siguiente, mesesVigente, aprobacio
               </ul>
             </details>
           )}
-          <SeccionControl cargaId={c.id} control={control} titulo="Control de BI" />
+          <details open={!!control} className="border-t border-neutral-200 pt-3 text-sm">
+            <summary className="inline-flex min-h-8 cursor-pointer items-center underline underline-offset-2">
+              {control ? "Control de BI" : "Opcional: comparar con el reporte de BI (control de BI)"}
+            </summary>
+            <SeccionControl cargaId={c.id} control={control} titulo="Control de BI" borde={false} />
+          </details>
           {ultimo && (aprobacion?.al_dia ? (
             <>
               <div role="status" className="space-y-1 border-t border-neutral-200 pt-4 text-sm">
                 <p>
-                  <span className="font-semibold">1. Aprobada</span> por {quien(aprobacion.usuario, aprobacion.rol)} el {fechaHoraLocal(aprobacion.creado_en)}
+                  <span className="font-semibold">Aprobada</span> por {quien(aprobacion.usuario, aprobacion.rol)} el {fechaHoraLocal(aprobacion.creado_en)}
                   {" · "}{periodoLargo(ultimo)} {aprobacion.ultimo_mes_cerrado ? "completo" : "parcial"}
                 </p>
                 {aprobacion.motivo && (
