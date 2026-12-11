@@ -6,11 +6,14 @@
  */
 import { z } from "zod";
 import type { PuntoSerie } from "@/components/dashboard/serie-chart";
-import { capital, conteo, lempiras, lempirasCompacto, periodoCorto, periodoLargo, precioKg, toneladas } from "@/lib/format";
-import { advertenciasAcumulado, efectoPrincipal, fraccionSigno, mesAnterior, motivoAtipica, pasosPuente, rangoAcumulado, rangoNormal } from "@/lib/dashboard/analisis";
+import { capital, conteo, lempiras, lempirasCompacto, mesNombre, periodoCorto, periodoLargo, precioKg, toneladas } from "@/lib/format";
+import {
+  advertenciasAcumulado, advertenciasTramo, efectoPrincipal, fraccionSigno, mesAnterior, motivoAtipica, pasosPuente, rangoAcumulado, rangoNormal,
+  rangoTramo, tramoAnterior, tramoComparable,
+} from "@/lib/dashboard/analisis";
 import type { crearConsultas } from "@/lib/semantic/consultas";
-import { Dimension, type Acumulado, type Filtros, type Periodo, type Puente, type RutasAtipicas, type VersionVigente } from "@/lib/semantic/contracts";
-import { describirFiltros, lempirasSigno, leerPeriodo, nombreProducto, normalizar, participacion, pctTexto, rango } from "./texto";
+import { Dimension, type Acumulado, type Filtros, type Periodo, type Puente, type RutasAtipicas, type Tramo, type VersionVigente } from "@/lib/semantic/contracts";
+import { describirFiltros, lempirasSigno, leerPeriodo, nombreProducto, normalizar, participacion, pctTexto, periodoTxt, rango } from "./texto";
 import type { Contexto, Fuente, Resultado, Visual } from "./tipos";
 
 const PeriodoArg = z.string().describe("Mes en formato AAAA-MM, p. ej. 2026-09");
@@ -61,6 +64,15 @@ export const CATALOGO = {
     descripcion: "Rutas cuya variación de venta neta contra el mes anterior se sale de lo normal frente a sus propios cambios de mes a mes de los 12 meses anteriores (regla robusta con mediana; deja fuera las rutas chicas). Devuelve el motivo de cada una en palabras.",
     args: z.object({ periodo: PeriodoArg, filtros: FiltrosArg, limite: z.number().int().min(1).max(20).optional() }),
   },
+  // Tramo libre de meses (0049_tramo_meses.sql)
+  tramo_meses: {
+    descripcion: "Tramo de meses contra el mismo tramo del año anterior: venta neta, volumen (kg), precio promedio por kg y clientes con compra en el tramo (clientes distintos, no la suma de cada mes) de desde a hasta, con variación, más la apertura mes a mes (cada mes contra su mes del año anterior). De 1 a 12 meses; puede cruzar de año (nov 2025 a feb 2026). Úsala para rangos de meses: 'de julio a octubre', trimestres, semestres, 'últimos N meses contra el año pasado'.",
+    args: z.object({
+      desde: PeriodoArg.describe("Primer mes del tramo, en formato AAAA-MM"),
+      hasta: PeriodoArg.describe("Último mes del tramo, en formato AAAA-MM (el tramo incluye ambos)"),
+      filtros: FiltrosArg,
+    }),
+  },
 } as const;
 export type NombreHerramienta = keyof typeof CATALOGO;
 
@@ -98,6 +110,11 @@ export async function ejecutar(nombre: string, crudos: unknown, ctx: Contexto, i
     const periodo = periodoValido(a.periodo as string, meta);
     const acu = await analisis(ctx).acumuladoAnio({ version: v, periodo, filtros });
     return acumulado(id, periodo, filtros, acu, ctx);
+  }
+  if (h === "tramo_meses") {
+    const { desde, hasta } = tramoValido(a.desde as string, a.hasta as string, meta);
+    const t = await fuenteTramo(ctx).tramoMeses({ version: v, desde, hasta, filtros });
+    return tramo(id, filtros, t, ctx);
   }
   if (h === "rutas_atipicas") {
     const periodo = periodoValido(a.periodo as string, meta);
@@ -323,6 +340,84 @@ function acumulado(id: string, periodo: Periodo, filtros: Filtros, a: Acumulado,
       ...avisos,
     ],
     visual: { tipo: "tabla", titulo: `Acumulado del año · ${r1} vs. ${r0}`, columnas: ["Indicador", capital(r1), capital(r0), "Variación"], filas },
+  };
+}
+
+type FuenteTramo = Pick<ReturnType<typeof crearConsultas>, "tramoMeses">;
+
+/** Como analisis(): la consulta viaja en la fuente de la app; un doble sin ella falla claro. */
+function fuenteTramo(ctx: Contexto): FuenteTramo {
+  const f = ctx.fuente as Fuente & Partial<FuenteTramo>;
+  if (!f.tramoMeses) throw new ErrorHerramienta("el tramo de meses no está disponible en esta fuente de datos");
+  return f as FuenteTramo;
+}
+
+/** desde ≤ hasta, de 1 a 12 meses (si no, el tramo del año anterior se encimaría con este) y ambos con datos. */
+function tramoValido(d: string, h: string, meta: VersionVigente["metadatos"]): { desde: Periodo; hasta: Periodo } {
+  const desde = periodoValido(d, meta), hasta = periodoValido(h, meta);
+  const meses = hasta.anio * 12 + hasta.mes - (desde.anio * 12 + desde.mes) + 1;
+  if (meses < 1) throw new ErrorHerramienta(`tramo inválido: desde (${periodoLargo(desde)}) va después de hasta (${periodoLargo(hasta)})`);
+  if (meses > 12) throw new ErrorHerramienta(`tramo de ${meses} meses: el máximo es 12 (con más, se encimaría con el mismo tramo del año anterior)`);
+  return { desde, hasta };
+}
+
+/** Tramo desde..hasta contra los mismos meses un año antes; sin variación si alguno de los dos tramos está incompleto. */
+function tramo(id: string, filtros: Filtros, t: Tramo, ctx: Contexto): Resultado {
+  const meta = ctx.version.metadatos;
+  const { desde, hasta } = t;
+  const ant = tramoAnterior(desde, hasta);
+  const r1 = rangoTramo(desde, hasta), r0 = rangoTramo(ant.desde, ant.hasta);
+  const sufijo = Object.keys(filtros).length ? `, ${describirFiltros(filtros, meta)}` : "";
+  const pareja = tramoComparable(t);
+  const avisos = advertenciasTramo(t, meta.periodos);
+  const SIN = "sin comparación";
+  const ant_ = (x: string) => (pareja ? x : "—");
+  const varia = (x: string) => (pareja ? x : SIN);
+  const pctPrecio = t.precio_kg === null || t.precio_kg_cmp === null ? "sin base" : pctTexto(t.precio_kg, t.precio_kg_cmp);
+  const filas: [string, string, string, string][] = [
+    ["Venta neta", lempirasCompacto(t.venta_neta), ant_(lempirasCompacto(t.venta_neta_cmp)), varia(pctTexto(t.venta_neta, t.venta_neta_cmp))],
+    ["Volumen (t)", toneladas(t.kg), ant_(toneladas(t.kg_cmp)), varia(pctTexto(t.kg, t.kg_cmp))],
+    ["Precio promedio (L/kg)", precioKg(t.precio_kg), ant_(precioKg(t.precio_kg_cmp)), varia(pctPrecio)],
+    ["Clientes con compra en el tramo", conteo(t.clientes_con_compra), ant_(conteo(t.clientes_con_compra_cmp)), varia(pctTexto(t.clientes_con_compra, t.clientes_con_compra_cmp))],
+  ];
+  const parcial = (p: Periodo) => meta.periodos.some((x) => x.anio === p.anio && x.mes === p.mes && !x.cerrado);
+  const cruza = desde.anio !== hasta.anio;
+  const nombreMes = (m: Tramo["por_mes"][number]) => `${mesNombre(m.mes)}${cruza ? ` ${m.anio}` : ""}${parcial(m) || parcial({ anio: m.anio - 1, mes: m.mes }) ? " (parcial)" : ""}`;
+  const apertura = t.por_mes.map((m) => ({
+    mes: periodoLargo(m), mes_anio_anterior: periodoLargo({ anio: m.anio - 1, mes: m.mes }),
+    venta_neta: m.hay ? lempirasCompacto(m.venta_neta) : "sin datos", venta_neta_anio_anterior: m.hay_cmp ? lempirasCompacto(m.venta_neta_cmp) : "sin datos",
+    variacion_venta: m.hay && m.hay_cmp ? pctTexto(m.venta_neta, m.venta_neta_cmp) : SIN,
+    volumen_t: m.hay ? toneladas(m.kg) : "sin datos", volumen_t_anio_anterior: m.hay_cmp ? toneladas(m.kg_cmp) : "sin datos",
+    variacion_volumen: m.hay && m.hay_cmp ? pctTexto(m.kg, m.kg_cmp) : SIN,
+    parcial: parcial(m) || parcial({ anio: m.anio - 1, mes: m.mes }),
+  }));
+  const dif = t.venta_neta - t.venta_neta_cmp;
+  const hechos = pareja
+    ? [
+      `Tramo ${r1}: venta neta ${lempirasCompacto(t.venta_neta)} vs. ${lempirasCompacto(t.venta_neta_cmp)} en ${r0} (${lempirasSigno(dif)}, ${pctTexto(t.venta_neta, t.venta_neta_cmp)}${sufijo}).`,
+      `Volumen ${toneladas(t.kg)} t vs. ${toneladas(t.kg_cmp)} t (${pctTexto(t.kg, t.kg_cmp)}); precio promedio ${precioKg(t.precio_kg)}/kg vs. ${precioKg(t.precio_kg_cmp)}/kg (${pctPrecio}); clientes con compra en el tramo ${conteo(t.clientes_con_compra)} vs. ${conteo(t.clientes_con_compra_cmp)} (${pctTexto(t.clientes_con_compra, t.clientes_con_compra_cmp)}).`,
+      ...(t.por_mes.length > 1 ? [`Mes a mes contra el año anterior, venta neta: ${t.por_mes.map((m) => `${nombreMes(m)} ${pctTexto(m.venta_neta, m.venta_neta_cmp)}`).join(", ")}.`] : []),
+    ]
+    : [`Tramo ${r1}${sufijo}: venta neta ${lempirasCompacto(t.venta_neta)}, volumen ${toneladas(t.kg)} t, precio promedio ${precioKg(t.precio_kg)}/kg y ${conteo(t.clientes_con_compra)} clientes con compra en el tramo.`];
+  return {
+    id, herramienta: "tramo_meses", argumentos: { desde: periodoTxt(desde), hasta: periodoTxt(hasta), filtros },
+    calculo: "ventas.tramo_meses", periodo: hasta, comparado: { anio: hasta.anio - 1, mes: hasta.mes }, filtros, datos: t,
+    resumen: {
+      tramo: r1, comparado_con: r0, meses_del_tramo: t.por_mes.length,
+      comparacion: pareja ? "pareja: los dos tramos tienen datos de todos sus meses" : "no hay variación: uno de los dos tramos no tiene datos de todos sus meses (ver advertencias)",
+      ...(pareja ? { diferencia_venta_neta: lempirasSigno(dif) } : {}),
+      indicadores: filas.map(([indicador, actual, anterior, variacion]) => ({ indicador, actual, anterior, variacion })),
+      apertura_mes_a_mes: apertura,
+      advertencias: avisos,
+    },
+    hechos: [...hechos, ...avisos],
+    visual: {
+      tipo: "tabla", titulo: `Tramo · ${r1} vs. ${r0}`, columnas: ["Indicador", capital(r1), capital(r0), "Variación"],
+      filas: [
+        ...filas,
+        ...(t.por_mes.length > 1 ? t.por_mes.map((m, i) => [`Venta neta · ${nombreMes(m)}`, apertura[i].venta_neta, apertura[i].venta_neta_anio_anterior, apertura[i].variacion_venta]) : []),
+      ],
+    },
   };
 }
 

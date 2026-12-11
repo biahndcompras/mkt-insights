@@ -21,8 +21,8 @@ const FUENTES = /\b(adjunt\w*|archivos?|documentos?|minutas?|estudios?|informes?
  * Las llamadas del plan determinista para sembrar, o [] si no conviene:
  * - la pregunta no nombra nada de ventas (charla, «¿qué puedes hacer?») ni filtros que el intérprete reconozca;
  * - habla de documentos o adjuntos (o nombra un adjunto): ahí el modelo decide si hace falta el cubo, como hoy;
- * - la conversación ya se apartó del contexto del dashboard (otra fecha u otros filtros en la última consulta):
- *   el intérprete solo lee el dashboard, y el modelo debe seguir el hilo, así que mejor que pida él.
+ * - la conversación ya se apartó del contexto del dashboard (otra fecha u otros filtros en la última consulta, o un
+ *   tramo de meses): el intérprete solo lee el dashboard, y el modelo debe seguir el hilo, así que mejor que pida él.
  */
 export function llamadasSiembra(pregunta: string, ctx: Contexto) {
   const t = ` ${normalizar(pregunta).replace(/[¿?¡!.,;:()"«»]/g, " ").replace(/\s+/g, " ")} `;
@@ -43,6 +43,9 @@ export function llamadasSiembra(pregunta: string, ctx: Contexto) {
 /** Si la última consulta de la conversación (memoria) usó el mismo periodo, comparación y filtros del dashboard. */
 function hiloEnElDashboard({ memoria: m, estado: e }: Contexto) {
   if (!m) return true;
+  // La última consulta fue un tramo de meses: el dashboard es de un mes, así que sembrar su plan sería contestar un
+  // seguimiento («¿y en Detalle?») con un mes suelto. Que el modelo pida (vuelve a usar tramo_meses).
+  if (m.desde) return false;
   const igual = (a: Periodo, b: Periodo) => a.anio === b.anio && a.mes === b.mes;
   if (m.periodo && !igual(m.periodo, e.periodo)) return false;
   if (m.comparado && !igual(m.comparado, periodoComparado(e.periodo, e.comparar))) return false;

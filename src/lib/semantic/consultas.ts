@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { z as zod } from "zod";
 import {
   Acumulado, AcumuladoRequest, AtipicasRequest, Descomposicion, DescomposicionRequest, Kpi, KpiRequest, Puente, PuenteRequest,
-  RutasAtipicas, SeriePunto, SerieRequest, TopFila, TopRequest, VariacionFila, VariacionRequest, VersionVigente,
+  RutasAtipicas, SeriePunto, SerieRequest, TopFila, TopRequest, Tramo, TramoRequest, VariacionFila, VariacionRequest, VersionVigente,
 } from "./contracts";
 import { MetasCumplimiento } from "@/lib/metas/cumplimiento";
 
@@ -65,6 +65,14 @@ export function crearConsultas(rpc: Rpc) {
     acumuladoAnio(req: z.input<typeof AcumuladoRequest>) {
       const r = AcumuladoRequest.parse(req);
       return rpc("acumulado_anio", { p_version: r.version, p_anio: r.periodo.anio, p_mes: r.periodo.mes, p_filtros: r.filtros }, Acumulado);
+    },
+
+    /** Tramo desde..hasta contra los mismos meses del año anterior, con la apertura mes a mes (0049_tramo_meses.sql). */
+    tramoMeses(req: z.input<typeof TramoRequest>) {
+      const r = TramoRequest.parse(req);
+      return rpc("tramo_meses", {
+        p_version: r.version, p_anio_desde: r.desde.anio, p_mes_desde: r.desde.mes, p_anio_hasta: r.hasta.anio, p_mes_hasta: r.hasta.mes, p_filtros: r.filtros,
+      }, Tramo);
     },
 
     /** G9: rutas cuya variación del mes se sale de su historia reciente (S25). */

@@ -83,6 +83,22 @@ describe.skipIf(!url || !anon || !service)("ámbito de datos en la base", () => 
     }
   });
 
+  it("el tramo de meses (0049) también queda en el ámbito: canal y empresa", { timeout: 60_000 }, async () => {
+    const tramo = (c: SupabaseClient, filtros: Record<string, string> = {}) =>
+      c.schema("ventas").rpc("tramo_meses", { p_version: version, p_anio_desde: 2026, p_mes_desde: 6, p_anio_hasta: 2026, p_mes_hasta: 9, p_filtros: filtros }).then((r) => {
+        if (r.error) throw r.error;
+        return r.data as { venta_neta: number; clientes_con_compra: number; clientes_con_compra_cmp: number };
+      });
+    expect(await tramo(sb)).toEqual(await tramo(svc, { canal }));
+    expect(await tramo(sb, { canal: otro })).toMatchObject({ venta_neta: 0, clientes_con_compra: 0, clientes_con_compra_cmp: 0 });
+    try {
+      await svc.from("perfil").update({ alcance: { empresa: ["MCM"] } }).eq("user_id", userId);
+      expect(await tramo(sb)).toEqual(await tramo(svc, { empresa: "MCM" }));
+    } finally {
+      await svc.from("perfil").update({ alcance: { canal: [canal] } }).eq("user_id", userId);
+    }
+  });
+
   it("al quitar el ámbito, su próxima consulta ya ve toda la venta", async () => {
     await svc.from("perfil").update({ alcance: null }).eq("user_id", userId);
     expect(await kpi(sb)).toEqual(await kpi(svc));

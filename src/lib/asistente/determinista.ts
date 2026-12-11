@@ -14,9 +14,14 @@ const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "
 
 export type FiltrosPregunta = { canal?: string; ruta?: string; marca?: string; producto?: string; empresa?: string };
 export type Plan = {
-  /** G9: "puente" = precio, volumen y mezcla; "acumulado" = en lo que va del año; "atipicas" = rutas fuera de lo normal. */
-  tipo: "diagnostico" | "dimension" | "kpi" | "serie" | "puente" | "acumulado" | "atipicas";
+  /**
+   * G9: "puente" = precio, volumen y mezcla; "acumulado" = en lo que va del año; "atipicas" = rutas fuera de lo normal.
+   * "tramo" = desde..periodo contra el mismo tramo del año anterior.
+   */
+  tipo: "diagnostico" | "dimension" | "kpi" | "serie" | "puente" | "acumulado" | "atipicas" | "tramo";
   periodo: Periodo;
+  /** Solo en "tramo": primer mes (el último es `periodo`). */
+  desde?: Periodo;
   comparado: Periodo;
   filtros: FiltrosPregunta;
   dimensiones: Dimension[];
@@ -94,8 +99,13 @@ export function interpretar(pregunta: string, ctx: Contexto): Plan {
   const puente = /\b(mezcla|mix|pvm|efecto (de )?(precio|volumen|mezcla)|(precio|volumen) (y|o|vs\.?|versus|contra) (precio|volumen))\b/.test(t)
     || (causal && /\bprecios?\b/.test(t));
 
+  // Tramo de meses («de julio a octubre», «Q3», «primer semestre», «últimos 6 meses»): va antes que todo, porque las
+  // demás lecturas son de un mes y lo responderían con meses sueltos.
+  const tramo = leerTramo(t, ctx, causal);
+
   let tipo: Plan["tipo"];
-  if (acumulado) tipo = "acumulado";
+  if (tramo) tipo = "tramo";
+  else if (acumulado) tipo = "acumulado";
   else if (atipicas) tipo = "atipicas";
   else if (puente) tipo = "puente";
   else if (/\b(tendencia|evolucion|mes a mes|serie|historic\w*|mensual|por mes|en el ano|durante el ano|ultimos meses)\b/.test(t) && !causal) tipo = "serie";
@@ -108,7 +118,70 @@ export function interpretar(pregunta: string, ctx: Contexto): Plan {
   // Un acumulado que nombra solo el año ("acumulado 2025") llega hasta el último mes con datos de ese año.
   const ultimoDelAnio = anioSuelto && meta.periodos.findLast((p) => p.anio === +anioSuelto[1]);
   const periodoAcumulado = tipo === "acumulado" && ultimoDelAnio && !nombrados.length ? { anio: ultimoDelAnio.anio, mes: ultimoDelAnio.mes } : periodoSerie;
+  if (tramo) {
+    const { desde, hasta } = tramo;
+    return { tipo, periodo: hasta, desde, comparado: { anio: hasta.anio - 1, mes: hasta.mes }, filtros: limpiar(filtros), dimensiones, descomponer };
+  }
   return { tipo, periodo: periodoAcumulado, comparado, filtros: limpiar(filtros), dimensiones, descomponer };
+}
+
+const MES_RE = `(${MESES.join("|")}|setiembre)`;
+/** Año pegado a un mes o a un trimestre: «octubre 2025», «octubre de 2025», «Q3 del año 2025». */
+const ANIO_RE = String.raw`(?: (?:de |del )?(?:ano )?(20\d{2}))?`;
+const RANGO = new RegExp(String.raw`(?:\b(de|desde|entre) (?:el |los )?(?:mes(?:es)? de )?)?\b${MES_RE}${ANIO_RE}(?: (a|al|hasta|y) | ?- ?)(?:el |la )?(?:mes de )?${MES_RE}${ANIO_RE}\b`);
+const TRIMESTRE = new RegExp(String.raw`\b(?:(primer|primero|1er|1|segundo|2do|2|tercer|tercero|3er|3|cuarto|4to|4)(?: o)? trimestre|q([1-4]))${ANIO_RE}`);
+const SEMESTRE = new RegExp(String.raw`\b(primer|primero|1er|1|segundo|2do|2) semestre${ANIO_RE}`);
+const ULTIMOS = /\bultim(?:os|as) (\d{1,2}|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce) meses\b|\bultimo (trimestre|semestre)\b/;
+/** «año anterior», «mismo periodo»…: la pregunta compara contra el año anterior. */
+const ANIO_ANTERIOR = /\b(ano anterior|ano pasado|interanual|mismo (periodo|tramo|lapso|mes))\b/;
+const NUMEROS: Record<string, number> = { dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12 };
+const clavePer = (p: Periodo) => p.anio * 12 + p.mes - 1;
+const dePer = (k: number): Periodo => ({ anio: Math.floor(k / 12), mes: (k % 12) + 1 });
+
+/**
+ * Tramo de meses que nombra la pregunta, o null. Sin año, un rango o un trimestre es el más reciente cuyo último mes
+ * tiene datos (si el primer mes va después del último, el tramo cruza de año). «Últimos N meses» y «último trimestre o
+ * semestre» terminan en el mes del dashboard. Si un extremo no tiene datos, el tramo se recorta a los meses que sí tienen
+ * (la respuesta dice qué tramo usó). «De agosto a septiembre» con un verbo de cambio y sin «año anterior» se lee como
+ * agosto contra septiembre (como antes), no como tramo.
+ */
+function leerTramo(t: string, ctx: Contexto, causal: boolean): { desde: Periodo; hasta: Periodo } | null {
+  const meta = ctx.version.metadatos;
+  const mesDe = (s: string) => (s === "setiembre" ? 9 : MESES.indexOf(s) + 1);
+  const ultimoAnioCon = (mes: number) => meta.periodos.findLast((p) => p.mes === mes)?.anio;
+  let desde: Periodo | null = null, hasta: Periodo | null = null;
+
+  const r = RANGO.exec(t);
+  if (r && !(r[4] === "y" && r[1] !== "entre") && !(causal && !ANIO_ANTERIOR.test(t) && r[1] !== "entre" && r[1] !== "desde")) {
+    const d = mesDe(r[2]), h = mesDe(r[5]);
+    const cruza = h < d;
+    const ah = r[6] ? +r[6] : r[3] ? +r[3] + (cruza ? 1 : 0) : ultimoAnioCon(h);
+    if (ah) { hasta = { anio: ah, mes: h }; desde = { anio: r[3] ? +r[3] : ah - (cruza ? 1 : 0), mes: d }; }
+  }
+  const q = !desde && TRIMESTRE.exec(t);
+  if (q) {
+    const n = q[2] ? +q[2] : /^(primer|primero|1er|1)$/.test(q[1]) ? 1 : /^(segundo|2do|2)$/.test(q[1]) ? 2 : /^(tercer|tercero|3er|3)$/.test(q[1]) ? 3 : 4;
+    const anio = q[3] ? +q[3] : ultimoAnioCon(n * 3) ?? ultimoAnioCon(n * 3 - 2);
+    if (anio) { desde = { anio, mes: n * 3 - 2 }; hasta = { anio, mes: n * 3 }; }
+  }
+  const s = !desde && SEMESTRE.exec(t);
+  if (s) {
+    const n = /^(primer|primero|1er|1)$/.test(s[1]) ? 1 : 2;
+    const anio = s[2] ? +s[2] : ultimoAnioCon(n * 6) ?? ultimoAnioCon(n * 6 - 5);
+    if (anio) { desde = { anio, mes: n * 6 - 5 }; hasta = { anio, mes: n * 6 }; }
+  }
+  const u = !desde && ULTIMOS.exec(t);
+  if (u) {
+    const n = u[2] ? (u[2] === "trimestre" ? 3 : 6) : NUMEROS[u[1]] ?? +u[1];
+    if (n >= 1 && n <= 12) { hasta = ctx.estado.periodo; desde = dePer(clavePer(hasta) - n + 1); }
+  }
+  if (!desde || !hasta) return null;
+
+  // Recorta a los meses con datos (p. ej. «cuarto trimestre 2026» con datos hasta octubre).
+  const [kd, kh] = [clavePer(desde), clavePer(hasta)];
+  const conDatos = meta.periodos.filter((p) => clavePer(p) >= kd && clavePer(p) <= kh);
+  if (!conDatos.length) return { desde, hasta }; // la herramienta dirá que no hay datos
+  return { desde: { anio: conDatos[0].anio, mes: conDatos[0].mes }, hasta: { anio: conDatos.at(-1)!.anio, mes: conDatos.at(-1)!.mes } };
 }
 
 /** Ejecuta el plan con el catálogo de herramientas. Devuelve llamadas en orden: la primera es siempre la principal. */
@@ -116,6 +189,7 @@ export function llamadas(plan: Plan): { herramienta: string; args: Record<string
   const base = { periodo: periodoTxt(plan.periodo), comparado: periodoTxt(plan.comparado), filtros: plan.filtros };
   if (plan.tipo === "serie") return [{ herramienta: "serie_mensual", args: { anio: plan.periodo.anio, filtros: plan.filtros } }];
   if (plan.tipo === "acumulado") return [{ herramienta: "acumulado_anio", args: { periodo: base.periodo, filtros: plan.filtros } }];
+  if (plan.tipo === "tramo") return [{ herramienta: "tramo_meses", args: { desde: periodoTxt(plan.desde ?? plan.periodo), hasta: base.periodo, filtros: plan.filtros } }];
   if (plan.tipo === "atipicas") return [{ herramienta: "rutas_atipicas", args: { periodo: base.periodo, filtros: plan.filtros, limite: 10 } }];
   const out = [{ herramienta: "kpi_periodo", args: base }];
   if (plan.tipo === "puente") {
@@ -176,6 +250,9 @@ export function redactar(resultados: Resultado[], plan: Plan): string {
   }
   const acu = resultados.find((r) => r.herramienta === "acumulado_anio");
   if (acu) frases.push(...acu.hechos.slice(0, 2));
+  // Tramo: el total contra el año anterior y volumen, precio y clientes (o, sin comparación pareja, el porqué).
+  const tramo = resultados.find((r) => r.herramienta === "tramo_meses");
+  if (tramo) frases.push(...tramo.hechos.slice(0, 2));
   const atip = resultados.find((r) => r.herramienta === "rutas_atipicas");
   if (atip) {
     frases.push(atip.hechos[0]);
