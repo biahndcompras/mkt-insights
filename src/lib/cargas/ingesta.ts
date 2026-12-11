@@ -3,8 +3,8 @@
  * app (archivo del mes, desde Storage). Lee en streaming (ExcelJS), normaliza y sube en lotes con un cliente
  * service_role. Las columnas se buscan por nombre según la configuración de la app (S26, columnas.ts): no importa
  * el orden ni cómo se escriban (mayúsculas, tildes, signos). Reglas (SUPUESTOS.md): S2 homologación (canal y marca), S3 flags sin
- * corregir, S9 serial Excel → fecha, códigos a texto. Un error deja la carga "con_errores" y borra lo que alcanzó a
- * insertar.
+ * corregir, S9 serial Excel → fecha (y fechas en texto día/mes/año o ISO), códigos a texto. Un error deja la carga
+ * "con_errores" y borra lo que alcanzó a insertar.
  */
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
@@ -41,12 +41,29 @@ const num = (v: unknown) => {
   if (Number.isNaN(n)) throw new CeldaInvalida(recorte(txt(x)), "valor numérico inválido");
   return n;
 };
-function fecha(v: unknown): { d: Date; serial: boolean } {
+// Hora opcional detrás de la fecha («00:00», «12:30:00.000», «3:00 p. m.», «T00:00:00Z»): se ignora.
+const HORA = String.raw`(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[ap]\.?\s*m\.?)?(?:Z|[+-]\d{2}:?\d{2})?)?`;
+const DMA = new RegExp(String.raw`^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})${HORA}$`, "i");
+const AMD = new RegExp(String.raw`^(\d{4})-(\d{1,2})-(\d{1,2})${HORA}$`, "i");
+/** Fecha escrita como texto: d/m/aaaa (o con «-» o «.»), siempre día/mes/año como se usa en Honduras, o ISO
+ * aaaa-mm-dd. Año de 4 dígitos. null si no tiene esa forma o la fecha no existe (31/02, mes 13, día 0). */
+function fechaDeTexto(s: string): Date | null {
+  const m = DMA.exec(s), i = m ? null : AMD.exec(s);
+  const [a, mes, dia] = m ? [+m[4], +m[3], +m[1]] : i ? [+i[1], +i[2], +i[3]] : [NaN, NaN, NaN];
+  if (Number.isNaN(a)) return null;
+  const d = new Date(0);
+  d.setUTCFullYear(a, mes - 1, dia); // no Date.UTC: con años < 100 le suma 1900
+  return d.getUTCFullYear() === a && d.getUTCMonth() === mes - 1 && d.getUTCDate() === dia ? d : null;
+}
+/** Fecha de una celda: Date de Excel, serial numérico (S9, `serial`) o texto (fechaDeTexto). */
+export function fecha(v: unknown): { d: Date; serial: boolean } {
   const x = sinFormula(v);
   if (x instanceof Date) return { d: x, serial: false };
-  const n = Number(x);
-  if (txt(x) !== "" && !Number.isNaN(n)) return { d: new Date(Date.UTC(1899, 11, 30) + n * 86400000), serial: true }; // S9
-  throw new CeldaInvalida(recorte(txt(x)), "fecha inválida");
+  const s = txt(x), n = Number(x);
+  if (s !== "" && !Number.isNaN(n)) return { d: new Date(Date.UTC(1899, 11, 30) + n * 86400000), serial: true }; // S9
+  const d = fechaDeTexto(s);
+  if (d) return { d, serial: false };
+  throw new CeldaInvalida(recorte(s), "fecha inválida");
 }
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 

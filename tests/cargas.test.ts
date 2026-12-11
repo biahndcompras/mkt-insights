@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { alertasCarga, esParcial } from "@/lib/cargas/alertas";
 import { camposVacios, ENCABEZADOS_CUBO } from "@/lib/cargas/columnas";
 import { mesesParaAlertas } from "@/lib/cargas/composicion";
-import { cerrarPorMeses, ejecutarCarga, fallarCarga, procesarCarga } from "@/lib/cargas/ingesta";
+import { cerrarPorMeses, ejecutarCarga, fallarCarga, fecha, procesarCarga } from "@/lib/cargas/ingesta";
 import { BUCKET_CARGAS, MIME_XLSX, type Mes } from "@/lib/cargas/tipos";
 import { dias, xlsxDePrueba } from "./xlsx-prueba";
 
@@ -56,6 +56,38 @@ describe("alertas de carga", () => {
 
   it("archivo con toda la historia: lo avisa", () => {
     expect(alertasCarga(vigente, vigente, hoy).some((x) => /reemplaza toda la historia/.test(x.texto))).toBe(true);
+  });
+});
+
+describe("fecha de la celda", () => {
+  const dia = (s: unknown) => { const f = fecha(s); return { d: f.d.toISOString(), serial: f.serial }; };
+  const nov1 = "2026-11-01T00:00:00.000Z";
+
+  it("texto día/mes/año (siempre en ese orden) o ISO, con o sin hora: no es serial", () => {
+    expect(dia("1/11/2026")).toEqual({ d: nov1, serial: false });
+    expect(dia("01/11/2026")).toEqual({ d: nov1, serial: false });
+    expect(dia("30-11-2026")).toEqual({ d: "2026-11-30T00:00:00.000Z", serial: false });
+    expect(dia("30.11.2026")).toEqual({ d: "2026-11-30T00:00:00.000Z", serial: false });
+    expect(dia("2026-11-01")).toEqual({ d: nov1, serial: false });
+    expect(dia("2026-11-01 00:00:00")).toEqual({ d: nov1, serial: false });
+    expect(dia("2026-11-01T00:00:00")).toEqual({ d: nov1, serial: false });
+    expect(dia("1/11/2026 13:45")).toEqual({ d: nov1, serial: false });
+    expect(dia(" 12/1/2026 ")).toEqual({ d: "2026-01-12T00:00:00.000Z", serial: false }); // 12 de enero, no 1 de diciembre
+    expect(dia({ richText: [{ text: "1/11/" }, { text: "2026" }] })).toEqual({ d: nov1, serial: false });
+  });
+
+  it("fecha de Excel y serial numérico, como antes", () => {
+    expect(dia(new Date(Date.UTC(2026, 10, 1)))).toEqual({ d: nov1, serial: false });
+    expect(dia(46327)).toEqual({ d: nov1, serial: true });
+    expect(dia("46327")).toEqual({ d: nov1, serial: true });
+    expect(dia({ formula: "A1", result: 46327 })).toEqual({ d: nov1, serial: true });
+    expect(dia("2026").serial).toBe(true); // un número suelto sigue siendo serial, no un año
+  });
+
+  it("rechaza fechas que no existen, años de 2 dígitos y texto que no es fecha", () => {
+    for (const malo of ["31/02/2026", "1/13/2026", "0/11/2026", "11/2026", "1/11/26", "1/11-2026", "1/11/2026 basura", "2026-13-01", "2026-02-30", "hola", "", null, undefined]) {
+      expect(() => fecha(malo), String(malo)).toThrow(/^fecha inválida/);
+    }
   });
 });
 
@@ -212,6 +244,15 @@ describe.skipIf(!url || !service)("carga mensual contra el Supabase local", () =
     const otra = await subir("todas-malas.xlsx", await xlsxDePrueba([...muchas, ...muchas]));
     expect(await procesarCarga(svc, otra)).toMatchObject({ estado: "con_errores", error: expect.stringMatching(/^56 filas tienen celdas que no se entienden \(más del 1 %\)/) });
     expect((await svc.schema("ventas").from("fila_cuarentena").select("fila").eq("carga_id", otra)).data).toEqual([]);
+  });
+
+  it("fechas en texto día/mes/año o ISO: se cargan con su día, sin marcarlas como serial", { timeout: 60_000 }, async () => {
+    const textos = ["1/11/2026", "02/11/2026", "30-11-2026", "2026-11-15 00:00:00"];
+    const filas = textos.map((fechaTexto) => ({ fecha: new Date(Date.UTC(2026, 10, 1)), fechaTexto, canal, ventaNeta: 10 }));
+    const id = await subir("fechas-texto.xlsx", await xlsxDePrueba(filas));
+    expect(await procesarCarga(svc, id)).toMatchObject({ estado: "validada", conteo: { cargadas: 4, seriales: 0, cuarentena: [], desde: "2026-11-01", hasta: "2026-11-30" } });
+    const r = await svc.schema("ventas").from("hecho").select("fecha, anio, mes, flag_fecha_serial").eq("carga_id", id).order("fila_origen");
+    expect(r.data).toEqual(["2026-11-01", "2026-11-02", "2026-11-30", "2026-11-15"].map((f) => ({ fecha: f, anio: 2026, mes: 11, flag_fecha_serial: false })));
   });
 
   it("rechaza un Excel con columnas distintas y deja la carga con su error", async () => {

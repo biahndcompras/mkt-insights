@@ -55,7 +55,7 @@ export default async function Columnas(props: PageProps<"/cargas/columnas">) {
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li>Por nombre: no importa el orden ni las mayúsculas, tildes, espacios o signos («Café/Rep» = «CAFE REP»).</li>
             <li>Columnas que no son de ningún dato, como «Año» o «Mes Nom», se ignoran.</li>
-            <li>Las fechas pueden venir como fecha o como número de serie de Excel; los códigos que vienen como número se guardan sin decimales; las cifras aceptan comas de miles.</li>
+            <li>Las fechas pueden venir como fecha, como número de serie de Excel o como texto día/mes/año («1/11/2026» es 1 de noviembre) o «2026-11-01»; los códigos que vienen como número se guardan sin decimales; las cifras aceptan comas de miles.</li>
             <li>Si falta una columna obligatoria, o el mismo nombre viene en dos columnas, la hoja no se carga y el error dice qué trae el archivo.</li>
             <li>Los cambios aplican desde la próxima carga. Lo ya cargado o publicado no cambia; cada carga guarda cómo se leyeron sus columnas.</li>
           </ul>
