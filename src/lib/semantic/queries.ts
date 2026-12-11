@@ -45,6 +45,8 @@ export const versionVigente = cache(async (usuario?: Usuario): Promise<VersionVi
 export const { kpiPeriodo, variacionPorDimension, topContribuyentes, serieMensual, descomposicion } = consultas;
 /** G9: análisis comercial (0014_analisis.sql). */
 export const { puentePrecioVolumenMezcla, acumuladoAnio, rutasAtipicas } = consultas;
+/** Asistente: tramo libre de meses contra el mismo tramo del año anterior (0049_tramo_meses.sql). */
+export const { tramoMeses } = consultas;
 /** G13: metas contra lo vendido (0048_metas.sql). */
 export const { metasCumplimiento } = consultas;
 

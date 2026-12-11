@@ -115,6 +115,7 @@ describe("herramientas", () => {
     expect(defs.map((d) => d.function.name)).toEqual([
       "kpi_periodo", "variacion_por_dimension", "top_rutas", "serie_mensual", "descomposicion",
       "puente_precio_volumen_mezcla", "acumulado_anio", "rutas_atipicas", // G9
+      "tramo_meses", // 0049
     ]);
     expect(defs[1].function.parameters).toMatchObject({ type: "object", required: ["dimension", "periodo", "comparado"] });
   });

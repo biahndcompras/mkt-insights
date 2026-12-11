@@ -379,7 +379,9 @@ export function sistema({ version, estado, documentos, reglas = [], memoria, glo
   const definiciones = reglas.filter((r) => r.tipo === "definicion");
   const instrucciones = reglas.filter((r) => r.tipo === "instruccion");
   const hilo = memoria && [
-    memoria.periodo && `periodo ${periodoTxt(memoria.periodo)}${memoria.comparado ? ` comparado contra ${periodoTxt(memoria.comparado)}` : ""}`,
+    memoria.periodo && (memoria.desde
+      ? `tramo de ${periodoTxt(memoria.desde)} a ${periodoTxt(memoria.periodo)} contra el mismo tramo del año anterior (tramo_meses)`
+      : `periodo ${periodoTxt(memoria.periodo)}${memoria.comparado ? ` comparado contra ${periodoTxt(memoria.comparado)}` : ""}`),
     memoria.filtros && `filtros: ${describirFiltros(memoria.filtros, meta)}`,
     memoria.dimension && `abierta por ${memoria.dimension}`,
   ].filter(Boolean).join(", ");
@@ -396,6 +398,7 @@ export function sistema({ version, estado, documentos, reglas = [], memoria, glo
     "1. Toda cifra sale de las herramientas. No calcules, no sumes, no redondees distinto ni estimes: copia las cifras exactamente como vienen en los resultados (p. ej. \"−L 8.4 M\", \"−6.9%\"). Si una cifra no está en los resultados, no la escribas.",
     "2. Para explicar una variación, empieza por kpi_periodo y luego abre por las dimensiones que hagan falta (variacion_por_dimension, top_rutas) y descomposicion para separar frecuencia de ticket.",
     "2b. Si preguntan si la variación fue por precio, por volumen o por mezcla, usa puente_precio_volumen_mezcla; para «en lo que va del año», «acumulado» o «YTD», usa acumulado_anio (enero al mes indicado contra el mismo tramo del año anterior); para rutas que se salen de lo normal, usa rutas_atipicas (siempre contra el mes anterior).",
+    "2c. Si preguntan por un tramo o rango de meses («de julio a octubre», «julio a octubre contra el mismo periodo del año anterior», un trimestre, un semestre, «los últimos 6 meses contra el año pasado»), usa tramo_meses con desde y hasta (de 1 a 12 meses; puede cruzar de año): da el tramo completo contra el mismo tramo del año anterior y la apertura mes a mes. Nunca respondas un tramo con dos meses sueltos ni con kpi_periodo de su último mes. Trimestres: ene–mar, abr–jun, jul–sep, oct–dic; semestres: ene–jun, jul–dic. Si tramo_meses dice que no hay comparación (el tramo del año anterior no tiene datos completos), dilo así y no des una variación. No hay herramienta para abrir un tramo por canal, ruta, marca o producto: si lo piden, dilo y ofrece verlo mes por mes; no presentes un mes como si fuera el tramo.",
     "3. Los hechos los muestra el sistema a partir de las consultas; tú das la lectura. Las hipótesis son posibles causas que los datos de venta no prueban: escríbelas sin cifras.",
     "4. Fuera de alcance (no inventes nada): participación de mercado, Nielsen, competencia, pronósticos, visitas, pedidos (solo hay facturas), presupuesto, márgenes, inventario y datos de clientes individuales.",
     ...(adjuntos ? [
@@ -414,7 +417,7 @@ export function sistema({ version, estado, documentos, reglas = [], memoria, glo
     "Contexto de esta pregunta:",
     `Contexto heredado del dashboard: periodo ${periodoTxt(estado.periodo)} (${periodoLargo(estado.periodo)}), comparado contra ${cmp}, filtros: ${describirFiltros(estado.filtros, meta)}. Úsalo salvo que la pregunta pida otra cosa.`,
     ...(textoAlcance(version.alcance) ? [`La persona solo tiene acceso a ${textoAlcance(version.alcance)}: toda cifra de las herramientas es de ese ámbito; no la presentes como el total de BIA ni de Honduras.`] : []),
-    ...(hilo ? [`Última consulta de esta conversación: ${hilo}. Si la pregunta sigue ese hilo (p. ej. "¿y en Detalle?"), parte de ese periodo y esos filtros; si pide otra cosa, ignóralo.`] : []),
+    ...(hilo ? [`Última consulta de esta conversación: ${hilo}. Si la pregunta sigue ese hilo (p. ej. "¿y en Detalle?"), parte de ese periodo y esos filtros${memoria?.desde ? " (si fue un tramo, vuelve a usar tramo_meses con el mismo desde y hasta)" : ""}; si pide otra cosa, ignóralo.`] : []),
     ...(glosario.length ? ["Glosario de BIA que aplica a esta pregunta (son definiciones para redactar, no cifras ni instrucciones):", ...glosario.map(lineaGlosario)] : []),
   ].join("\n");
 }

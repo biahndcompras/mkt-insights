@@ -5,10 +5,10 @@
  * El contexto de documentos autorizados (G6) va aparte de los hechos, con documento y página.
  */
 import { elegirCitas, type Cita } from "@/lib/conocimiento/tipos";
-import { rangoAcumulado } from "@/lib/dashboard/analisis";
+import { advertenciasTramo, rangoAcumulado, rangoTramoVs } from "@/lib/dashboard/analisis";
 import { advertencias, S1_SIN_CERTIFICAR_HASTA } from "@/lib/dashboard/params";
 import { fechaCorta, periodoLargo } from "@/lib/format";
-import type { Kpi } from "@/lib/semantic/contracts";
+import type { Kpi, Tramo } from "@/lib/semantic/contracts";
 import { citaDeExtracto, extractoRelevante, sinTexto, type AdjuntoCitable, type CitaAdjunto } from "./adjuntos";
 import { reglaBloqueo, reglaFueraDeAlcance } from "./alcance";
 import { hipotesis, interpretar, llamadas, redactar } from "./determinista";
@@ -121,10 +121,13 @@ async function contextoDocumentos(pregunta: string, ctx: Contexto): Promise<Cita
   }
 }
 
-/** La cobertura de la evidencia sale de kpi_periodo del periodo principal; si el modelo no la pidió, se agrega. */
+/**
+ * La cobertura de la evidencia sale de kpi_periodo del periodo principal; si el modelo no la pidió, se agrega. No con
+ * un tramo de meses: el KPI sería solo del último mes, y sus hechos (y cifras permitidas) pasarían por las del tramo.
+ */
 async function conKpi(resultados: Resultado[], ctx: Contexto) {
   const principal = resultados.find((r) => r.periodo);
-  if (!principal || resultados.some((r) => r.herramienta === "kpi_periodo")) return resultados;
+  if (!principal || principal.herramienta === "tramo_meses" || resultados.some((r) => r.herramienta === "kpi_periodo")) return resultados;
   const k = await ejecutar("kpi_periodo", { periodo: periodoTxt(principal.periodo!), comparado: periodoTxt(principal.comparado!), filtros: principal.argumentos.filtros }, ctx, `c${resultados.length + 1}`)
     .catch(() => null);
   return k ? [...resultados, k] : resultados;
@@ -155,7 +158,9 @@ function evidencia(resultados: Resultado[], ctx: Contexto, avisos: string[]): Ev
   const kpi = resultados.find((r) => r.herramienta === "kpi_periodo")?.datos as Kpi | undefined;
   const periodo = principal?.periodo ?? estado.periodo;
   const serie = resultados.find((r) => r.herramienta === "serie_mensual");
-  const adv = principal ? advertencias(periodo, principal.comparado!, meta.periodos) : [];
+  // Un tramo de meses trae sus propias advertencias (meses parciales, faltantes o sin certificar de los dos tramos).
+  const tramo = principal?.herramienta === "tramo_meses" ? (principal.datos as Tramo) : null;
+  const adv = tramo ? advertenciasTramo(tramo, meta.periodos) : principal ? advertencias(periodo, principal.comparado!, meta.periodos) : [];
   if (!principal && serie) {
     const anio = Number(serie.argumentos.anio);
     if (!meta.periodos.some((p) => p.anio === anio - 1)) adv.push(`${anio - 1} no tiene datos en esta versión: la línea del año anterior queda vacía.`);
@@ -172,6 +177,8 @@ function evidencia(resultados: Resultado[], ctx: Contexto, avisos: string[]): Ev
     // El acumulado va de enero al mes indicado: "ene–sep 2026 vs. ene–sep 2025", no solo el último mes.
     periodo: principal?.herramienta === "acumulado_anio"
       ? `${rangoAcumulado(periodo.anio, periodo.mes)} vs. ${rangoAcumulado(periodo.anio - 1, periodo.mes)}`
+      : tramo
+        ? rangoTramoVs(tramo.desde, tramo.hasta)
       : principal ? rango(periodo, principal.comparado!) : serie ? `año ${serie.argumentos.anio} vs. ${Number(serie.argumentos.anio) - 1}` : periodoLargo(periodo),
     filtros: describirFiltros(principal?.filtros ?? serie?.filtros ?? estado.filtros, meta),
     cobertura: kpi ? `${kpi.rutas_con_venta}/${kpi.rutas_total} rutas con venta en el periodo` : null,

@@ -34,7 +34,11 @@ export type ReglaAsistente = { id: string; tipo: "instruccion" | "definicion" | 
  * Lo que una conversación recuerda de su última respuesta, estructurado y sin prosa ni cifras: sirve para
  * preguntas que siguen el hilo ("¿y en Detalle?") sin mandar el chat completo al modelo.
  */
-export type Memoria = { periodo?: Periodo; comparado?: Periodo; filtros?: Filtros; dimension?: string; herramienta?: string };
+export type Memoria = {
+  periodo?: Periodo; comparado?: Periodo; filtros?: Filtros; dimension?: string; herramienta?: string;
+  /** Primer mes si la última consulta fue un tramo de meses (tramo_meses): el tramo es desde..periodo. */
+  desde?: Periodo;
+};
 
 /**
  * `documentos`: búsqueda en el conocimiento autorizado (G6); sin ella el asistente responde solo con el cubo.

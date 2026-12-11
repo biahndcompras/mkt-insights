@@ -140,6 +140,29 @@ export const Acumulado = z.object({
 });
 export type Acumulado = z.infer<typeof Acumulado>;
 
+/**
+ * Tramo libre de meses (desde..hasta, de 1 a 12 meses, puede cruzar de año) contra los mismos meses un año antes
+ * (0049_tramo_meses.sql). Clientes con compra: clientes distintos con venta neta sumada en el tramo > 0.
+ */
+export const TramoRequest = z.object({ version: z.number().int(), desde: Periodo, hasta: Periodo, filtros: Filtros });
+export const TramoMes = z.object({
+  anio: z.number().int(), mes: z.number().int(),
+  /** Si la versión tiene datos de ese mes y de su mes del año anterior. */
+  hay: z.boolean(), hay_cmp: z.boolean(),
+  venta_neta: z.number(), kg: z.number(), venta_neta_cmp: z.number(), kg_cmp: z.number(),
+});
+export type TramoMes = z.infer<typeof TramoMes>;
+export const Tramo = z.object({
+  desde: Periodo, hasta: Periodo,
+  venta_neta: z.number(), kg: z.number(), precio_kg: z.number().nullable(), clientes_con_compra: z.number(),
+  venta_neta_cmp: z.number(), kg_cmp: z.number(), precio_kg_cmp: z.number().nullable(), clientes_con_compra_cmp: z.number(),
+  /** Meses con datos en la versión dentro de cada tramo (los de `meses_cmp`, un año antes). */
+  meses: z.array(Periodo), meses_cmp: z.array(Periodo),
+  /** Cada mes del tramo contra su mes del año anterior, en orden. */
+  por_mes: z.array(TramoMes),
+});
+export type Tramo = z.infer<typeof Tramo>;
+
 /** Rutas cuya variación del mes contra el mes anterior se sale de su historia de 12 meses (S25). */
 export const AtipicasRequest = z.object({ version: z.number().int(), periodo: Periodo, filtros: Filtros, limite: z.number().int().min(1).max(50).default(10) });
 export const RutaAtipica = z.object({

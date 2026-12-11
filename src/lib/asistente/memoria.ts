@@ -5,6 +5,7 @@
  * Pura: la respuesta llega de la bitácora (jsonb), así que se valida campo por campo.
  */
 import { Dimension, Filtros, Periodo, type VersionVigente } from "@/lib/semantic/contracts";
+import { leerPeriodo } from "./texto";
 import type { Memoria, Respuesta } from "./tipos";
 
 type Consulta = Respuesta["consultas"][number];
@@ -24,8 +25,11 @@ export function memoriaDe(respuesta: Respuesta | null): Memoria | undefined {
   const dimension = dim.success ? dim.data : undefined;
   // kpi_periodo se agrega solo para la cobertura: la herramienta que define el hilo es la primera que no lo es.
   const herramienta = (consultas.find((c) => c.herramienta !== "kpi_periodo") ?? consultas[0]).herramienta;
+  // Un tramo de meses recuerda también su primer mes: el hilo es el tramo, no su último mes.
+  const desde = principal.herramienta === "tramo_meses" && typeof principal.argumentos?.desde === "string" ? leerPeriodo(principal.argumentos.desde) : null;
 
   const memoria: Memoria = {
+    ...(periodo.success && desde ? { desde } : {}),
     ...(periodo.success ? { periodo: periodo.data } : {}),
     ...(periodo.success && comparado.success ? { comparado: comparado.data } : {}),
     ...(filtros.success && principal.filtros !== undefined ? { filtros: filtros.data } : {}),
@@ -49,6 +53,7 @@ export function acotarMemoria(m: Memoria | undefined, meta: VersionVigente["meta
     Object.entries(m.filtros).filter(([k, v]) => typeof v === "string" && opciones[k as keyof Filtros]?.includes(v)),
   ) as Filtros;
   return {
+    ...(existe(m.periodo) && existe(m.desde) ? { desde: m.desde } : {}),
     ...(existe(m.periodo) ? { periodo: m.periodo } : {}),
     ...(existe(m.periodo) && existe(m.comparado) ? { comparado: m.comparado } : {}),
     ...(filtros ? { filtros } : {}),
